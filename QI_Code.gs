@@ -12,7 +12,9 @@
  *
  *  ชีตที่ระบบสร้างให้อัตโนมัติ:
  *   - QI_Events   : 1 แถว = 1 Event (จากวิสัญญีพยาบาล)
- *   - QI_Daily    : 1 แถว = 1 วัน (ยอดผู้ป่วยรวม / ใส่ ETT จาก Admin)
+ *   - QI_MonthTotals : 1 แถว = 1 เดือน (ยอดผู้ป่วยรวม / ใส่ ETT จาก Admin ตามรายงาน HosXP)
+ *   - QI_Daily    : ยอดรายวันแบบเดิม (เลิกใช้แล้ว เก็บไว้เป็นข้อมูลย้อนหลัง —
+ *                   เดือนที่ไม่มียอดรายเดือน ระบบจะรวมยอดรายวันของเดือนนั้นแทน)
  *   - QI_Monthly  : สรุป A / B / ผลลัพธ์ รายเดือน 12 เดือนล่าสุด (สำหรับรายงาน / Looker Studio)
  * =====================================================================
  */
@@ -20,6 +22,7 @@
 const QI_TZ = 'Asia/Bangkok';
 const SH_EVENTS = 'QI_Events';
 const SH_DAILY = 'QI_Daily';
+const SH_MONTH_TOTALS = 'QI_MonthTotals';
 const SH_MONTHLY = 'QI_Monthly';
 
 // PIN ของหน้า Admin — เปลี่ยนได้ที่ Project Settings > Script properties > ADMIN_PIN
@@ -29,6 +32,8 @@ const DEFAULT_ADMIN_PIN = '2468';
 const EVENT_HEADERS = ['บันทึกเมื่อ (เซิร์ฟเวอร์)', 'EventID', 'EntryID', 'วันที่เริ่มให้ยาระงับความรู้สึก', 'เวร', 'จุดปฏิบัติงาน',
   'HN', 'ชนิดการระงับความรู้สึก', 'รหัส Event', 'ตัวชี้วัด', 'ชื่อ Event', 'สาเหตุ/ชนิด', 'ระดับความรุนแรง', 'กลุ่มความรุนแรง',
   'เวลาที่ตรวจพบ', 'เวลาที่เริ่ม CPR', 'นาทีถึง CPR', 'ภายใน 4 นาที', 'รายละเอียด', 'ผู้รายงาน', 'บันทึกเมื่อ (เครื่อง)', 'สถานะ'];
+const MONTH_TOTAL_HEADERS = ['เดือน (ค.ศ.)', 'ผู้ป่วยที่ได้รับยาระงับความรู้สึกทั้งหมด', 'ผู้ป่วยที่ใส่ ETT', 'ตรวจสอบ Event ครบแล้ว', 'ผู้บันทึก (Admin)',
+  'บันทึกเมื่อ (เครื่อง)', 'บันทึกเมื่อ (เซิร์ฟเวอร์)', 'EntryID'];
 const DAILY_HEADERS = ['วันที่', 'ผู้ป่วยที่ได้รับยาระงับความรู้สึกทั้งหมด', 'ผู้ป่วยที่ใส่ ETT', 'ตรวจสอบ Event แล้ว', 'ผู้บันทึก (Admin)',
   'บันทึกเมื่อ (เครื่อง)', 'บันทึกเมื่อ (เซิร์ฟเวอร์)', 'EntryID'];
 
@@ -103,7 +108,8 @@ function doPost(e) {
     ensureSheets_();
     if (data.action === 'qi_event') return json_(saveEvents_(data));
     if (data.action === 'qi_event_delete') return json_(deleteEntry_(data.entryId));
-    if (data.action === 'qi_daily') return json_(saveDaily_(data));
+    if (data.action === 'qi_month') return json_(saveMonthTotal_(data));
+    if (data.action === 'qi_daily') return json_(saveDaily_(data)); // รองรับแอปเวอร์ชันเก่าที่ยังค้างในเครื่อง
     return json_({ ok: false, error: 'unknown action' });
   } finally {
     lock.releaseLock();
@@ -123,7 +129,7 @@ function getPin_() {
 ===================================================================== */
 function ensureSheets_() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
-  [[SH_EVENTS, EVENT_HEADERS], [SH_DAILY, DAILY_HEADERS]].forEach(function (pair) {
+  [[SH_EVENTS, EVENT_HEADERS], [SH_MONTH_TOTALS, MONTH_TOTAL_HEADERS], [SH_DAILY, DAILY_HEADERS]].forEach(function (pair) {
     let sh = ss.getSheetByName(pair[0]);
     if (!sh) {
       sh = ss.insertSheet(pair[0]);
@@ -163,6 +169,39 @@ function readDaily_() {
     return { date: normDate_(r[0]), cases: Number(r[1]) || 0, ett: Number(r[2]) || 0,
       verified: r[3] === true || String(r[3]).toUpperCase() === 'TRUE' || r[3] === 'ใช่', admin: String(r[4]) };
   }).filter(function (d) { return d.date; });
+}
+
+function normMonth_(v) {
+  if (v instanceof Date) return Utilities.formatDate(v, QI_TZ, 'yyyy-MM');
+  return String(v || '').replace(/^'/, '').slice(0, 7);
+}
+
+function readMonthTotals_() {
+  const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SH_MONTH_TOTALS);
+  if (!sh || sh.getLastRow() < 2) return {};
+  const out = {};
+  sh.getRange(2, 1, sh.getLastRow() - 1, MONTH_TOTAL_HEADERS.length).getValues().forEach(function (r) {
+    const m = normMonth_(r[0]);
+    if (!/^\d{4}-\d{2}$/.test(m)) return;
+    out[m] = { month: m, cases: Number(r[1]) || 0, ett: Number(r[2]) || 0,
+      verified: r[3] === true || String(r[3]).toUpperCase() === 'TRUE' || r[3] === 'ใช่', admin: String(r[4]) };
+  });
+  return out;
+}
+
+/**
+ * ตัวหารของเดือน: ใช้ยอดรายเดือน (QI_MonthTotals) ก่อน
+ * ถ้าเดือนนั้นไม่มียอดรายเดือน ใช้ผลรวมยอดรายวันแบบเดิม (QI_Daily)
+ */
+function monthDenominator_(ym, monthTotals, allDaily) {
+  const mt = monthTotals[ym];
+  if (mt) return { cases: mt.cases, ett: mt.ett, verified: mt.verified, admin: mt.admin, source: 'monthly' };
+  const dy = allDaily.filter(function (d) { return monthKey_(d.date) === ym; });
+  if (dy.length) {
+    return { cases: dy.reduce(function (s, d) { return s + d.cases; }, 0), ett: dy.reduce(function (s, d) { return s + d.ett; }, 0),
+      verified: false, admin: '', source: 'daily', days: dy.length };
+  }
+  return { cases: 0, ett: 0, verified: false, admin: '', source: 'none' };
 }
 
 /* =====================================================================
@@ -207,6 +246,28 @@ function deleteEntry_(entryId) {
   return { ok: true, deleted: n };
 }
 
+function saveMonthTotal_(d) {
+  if (String(d.pin || '') !== getPin_()) return { ok: false, error: 'pin' };
+  const month = String(d.month || '').slice(0, 7);
+  if (!/^\d{4}-\d{2}$/.test(month)) return { ok: false, error: 'month' };
+  const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SH_MONTH_TOTALS);
+  const row = [txt_(month), Number(d.totalCases) || 0, Number(d.ettCases) || 0, d.verified ? 'ใช่' : 'ไม่ใช่', d.admin || '',
+    d.timestamp || '', new Date(), d.entryId || ''];
+  if (sh.getLastRow() >= 2) {
+    const vals = sh.getRange(2, 1, sh.getLastRow() - 1, MONTH_TOTAL_HEADERS.length).getValues();
+    for (let i = 0; i < vals.length; i++) {
+      if (normMonth_(vals[i][0]) === month) {
+        // 1 เดือน = 1 แถว · แก้ไขทับได้ แต่ไม่ให้ข้อมูลเก่า (จากการส่งซ้ำ) ทับข้อมูลใหม่กว่า
+        if (String(vals[i][5]) && String(d.timestamp || '') < String(vals[i][5])) return { ok: true, skipped: 'older' };
+        sh.getRange(i + 2, 1, 1, row.length).setValues([row]);
+        return { ok: true, updated: true };
+      }
+    }
+  }
+  sh.appendRow(row);
+  return { ok: true, added: true };
+}
+
 function saveDaily_(d) {
   if (String(d.pin || '') !== getPin_()) return { ok: false, error: 'pin' };
   const date = String(d.date || '').slice(0, 10);
@@ -249,9 +310,8 @@ function shiftMonth_(ym, delta) {
   return dt.getFullYear() + '-' + ('0' + (dt.getMonth() + 1)).slice(-2);
 }
 
-function computeKpis_(daily, events) {
-  const c = { cases: 0, ett: 0, cpr_within4: 0 };
-  daily.forEach(function (d) { c.cases += Number(d.cases) || 0; c.ett += Number(d.ett) || 0; });
+function computeKpis_(denom, events) {
+  const c = { cases: Number(denom.cases) || 0, ett: Number(denom.ett) || 0, cpr_within4: 0 };
   events.forEach(function (e) {
     c[e.type] = (c[e.type] || 0) + 1;
     if (SEVERE[e.severity]) c[e.type + '_EI'] = (c[e.type + '_EI'] || 0) + 1;
@@ -286,51 +346,45 @@ function qiDashboard_(month) {
   if (!/^\d{4}-\d{2}$/.test(String(month || ''))) month = now.slice(0, 7);
   const allEvents = readEvents_();
   const allDaily = readDaily_();
+  const monthTotals = readMonthTotals_();
 
   const evM = allEvents.filter(function (e) { return monthKey_(e.date) === month; });
-  const dyM = allDaily.filter(function (d) { return monthKey_(d.date) === month; });
+  const denom = monthDenominator_(month, monthTotals, allDaily);
 
   const y = Number(month.slice(0, 4)), m = Number(month.slice(5, 7));
   const daysInMonth = new Date(y, m, 0).getDate();
   const lastDay = (month === now.slice(0, 7)) ? Number(now.slice(8, 10)) : (month > now.slice(0, 7) ? 0 : daysInMonth);
 
-  const byDay = {};
-  dyM.forEach(function (d) { byDay[d.date] = d; });
   const evByDay = {};
   evM.forEach(function (e) { evByDay[e.date] = (evByDay[e.date] || 0) + 1; });
-
   const daily = [];
-  const missing = [];
   for (let d = 1; d <= daysInMonth; d++) {
     const iso = month + '-' + ('0' + d).slice(-2);
-    const rec = byDay[iso];
-    daily.push({ date: iso, cases: rec ? rec.cases : null, ett: rec ? rec.ett : null, verified: rec ? rec.verified : false, events: evByDay[iso] || 0 });
-    if (d <= lastDay && !rec) missing.push(iso);
+    daily.push({ date: iso, events: evByDay[iso] || 0 });
   }
 
   const eventTypes = {};
   evM.forEach(function (e) { eventTypes[e.type] = (eventTypes[e.type] || 0) + 1; });
 
+  // แนวโน้ม 12 เดือน + สถานะยอดผู้ป่วยรายเดือน (ใช้ในหน้า Admin)
   const trend = [];
   for (let i = 11; i >= 0; i--) {
     const ym = shiftMonth_(month, -i);
     const ev = allEvents.filter(function (e) { return monthKey_(e.date) === ym; });
-    const dy = allDaily.filter(function (d) { return monthKey_(d.date) === ym; });
-    const k = computeKpis_(dy, ev);
+    const dn = monthDenominator_(ym, monthTotals, allDaily);
+    const k = computeKpis_(dn, ev);
     const vals = {};
     k.forEach(function (x) { vals[x.code] = x.value; });
-    trend.push({ month: ym, cases: dy.reduce(function (s, d) { return s + d.cases; }, 0), events: ev.length, values: vals });
+    trend.push({ month: ym, cases: dn.cases, ett: dn.ett, verified: dn.verified, source: dn.source, admin: dn.admin, events: ev.length, values: vals });
   }
 
   return {
     ok: true, month: month, generated: new Date().toISOString(),
     summary: {
-      cases: dyM.reduce(function (s, d) { return s + d.cases; }, 0),
-      ett: dyM.reduce(function (s, d) { return s + d.ett; }, 0),
+      cases: denom.cases, ett: denom.ett, verified: denom.verified, source: denom.source, admin: denom.admin,
       events: evM.length, daysInMonth: daysInMonth, daysElapsed: lastDay,
-      daysWithTotals: dyM.length, daysVerified: dyM.filter(function (d) { return d.verified; }).length,
     },
-    kpis: computeKpis_(dyM, evM), eventTypes: eventTypes, daily: daily, missingDays: missing, trend: trend,
+    kpis: computeKpis_(denom, evM), eventTypes: eventTypes, daily: daily, trend: trend,
   };
 }
 
@@ -348,10 +402,11 @@ function refreshQiMonthly() {
   const thisMonth = Utilities.formatDate(new Date(), QI_TZ, 'yyyy-MM');
   const allEvents = readEvents_();
   const allDaily = readDaily_();
+  const monthTotals = readMonthTotals_();
   const STATUS = { pass: 'ผ่าน', fail: 'ไม่ผ่าน', none: 'ไม่มีเหตุการณ์', na: 'รอข้อมูล' };
   for (let i = 11; i >= 0; i--) {
     const ym = shiftMonth_(thisMonth, -i);
-    const k = computeKpis_(allDaily.filter(function (d) { return monthKey_(d.date) === ym; }),
+    const k = computeKpis_(monthDenominator_(ym, monthTotals, allDaily),
       allEvents.filter(function (e) { return monthKey_(e.date) === ym; }));
     k.forEach(function (x) {
       out.push(["'" + ym, "'" + x.code, x.name, x.a, x.b === null ? '' : x.b, x.value === null ? '' : x.value, x.target, STATUS[x.status] || x.status]);

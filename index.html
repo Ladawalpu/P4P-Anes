@@ -197,6 +197,12 @@
   .trend-labels span{flex:1;text-align:center;}
   .trend-vals{display:flex;gap:2px;font-size:9.5px;color:var(--text-2);margin-bottom:3px;font-variant-numeric:tabular-nums;}
   .trend-vals span{flex:1;text-align:center;}
+  .month-row{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 12px;border-radius:10px;margin-bottom:6px;cursor:pointer;border:1px solid var(--line);font-size:13px;}
+  .month-row.ok{background:var(--green-l);border-color:#bfe3cc;}
+  .month-row.part{background:var(--amber-l);border-color:#f0d29c;}
+  .month-row.miss{background:var(--red-l);border-color:#f2c0c0;}
+  .month-row .mr-sub{font-size:11px;color:var(--text-2);margin-top:2px;}
+  .month-row .mr-num{font-size:13px;font-weight:600;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;}
   .day-list{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;}
   .day-cell{border-radius:8px;padding:5px 2px;text-align:center;font-size:11px;background:var(--bg);border:1px solid var(--line);cursor:pointer;line-height:1.3;}
   .day-cell b{display:block;font-size:12px;}
@@ -438,28 +444,29 @@
         <label class="field-label">PIN ผู้ดูแล (Admin)</label>
         <input type="password" class="qi-input" id="qiPin" inputmode="numeric" autocomplete="off" placeholder="กรอก PIN">
         <button class="qi-btn" id="qiUnlock">เข้าสู่หน้า Admin</button>
-        <div class="hint" style="margin-top:8px;">สำหรับผู้รับผิดชอบกรอกยอดผู้ป่วยรายวันจากรายงาน HosXP</div>
+        <div class="hint" style="margin-top:8px;">สำหรับผู้รับผิดชอบกรอกยอดผู้ป่วยรายเดือนจากรายงาน HosXP</div>
       </div>
       <div id="qiAdminBody" style="display:none;">
         <div class="card">
-          <label class="field-label">วันที่</label>
-          <input type="text" class="date-select" id="qiAdminDate" readonly placeholder="เลือกวันที่" style="margin-bottom:12px;">
-          <label class="field-label">ผู้ป่วยที่ได้รับยาระงับความรู้สึกทั้งหมด (ราย)</label>
+          <label class="field-label">เดือน</label>
+          <input type="month" class="qi-input" id="qiAdminMonth">
+          <div id="qiAdminMonthNote"></div>
+          <label class="field-label">ผู้ป่วยที่ได้รับยาระงับความรู้สึกทั้งเดือน (ราย)</label>
           <input type="number" class="qi-input" id="qiTotal" min="0" step="1" inputmode="numeric" placeholder="นับไม่ซ้ำคน ไม่นับซ้ำตามเวร">
-          <label class="field-label">ผู้ป่วยที่ใส่ ETT (ราย)</label>
+          <label class="field-label">ผู้ป่วยที่ใส่ ETT ทั้งเดือน (ราย)</label>
           <input type="number" class="qi-input" id="qiEtt" min="0" step="1" inputmode="numeric" placeholder="ใช้เป็นตัวหารของ Re-intubation">
           <label style="display:flex;align-items:flex-start;gap:10px;font-size:13px;cursor:pointer;line-height:1.5;margin-bottom:12px;">
             <input type="checkbox" id="qiVerified" style="width:20px;height:20px;flex-shrink:0;margin:0;">
-            <span>ตรวจสอบแล้ว: Event ของวันนี้บันทึกครบ ไม่มีตกหล่น</span>
+            <span>ตรวจสอบแล้ว: Event ของเดือนนี้บันทึกครบ ไม่มีตกหล่น</span>
           </label>
           <label class="field-label">ผู้บันทึก</label>
           <input type="text" class="qi-input" id="qiAdminName" placeholder="ชื่อผู้บันทึก">
-          <button class="qi-btn" id="qiAdminSave">บันทึกยอดวันนี้</button>
-          <div class="hint" style="margin-top:8px;">1 วัน = 1 รายการ · บันทึกซ้ำวันเดิมจะแก้ไขทับค่าเดิม</div>
+          <button class="qi-btn" id="qiAdminSave">บันทึกยอดเดือนนี้</button>
+          <div class="hint" style="margin-top:8px;">1 เดือน = 1 รายการ · บันทึกซ้ำเดือนเดิมจะแก้ไขทับค่าเดิม</div>
         </div>
         <div class="card">
-          <div class="chart-title" id="qiAdminMonthTitle">สถานะการกรอกยอดเดือนนี้</div>
-          <div id="qiAdminDays"><div class="empty" style="padding:16px;">กำลังโหลด...</div></div>
+          <div class="chart-title">สถานะการกรอกยอดรายเดือน (แตะเดือนเพื่อแก้ไข)</div>
+          <div id="qiAdminMonths"><div class="empty" style="padding:16px;">กำลังโหลด...</div></div>
         </div>
       </div>
     </div>
@@ -1356,14 +1363,15 @@ const qiModule = (function(){
     const [yy, mm] = d.month.split('-').map(Number);
     const monthTxt = `${TH_MON[mm-1]} ${yy+543}`;
     let html = '';
-    if(d.missingDays.length){
-      const days = d.missingDays.map(x => Number(x.slice(8))).join(', ');
-      html += `<div class="warn-box" style="margin-bottom:14px;">ยังไม่ได้กรอกยอดผู้ป่วย ${d.missingDays.length} วัน (วันที่ ${days}) · อัตราที่คำนวณจะสูงกว่าความจริงจนกว่าจะกรอกครบ</div>`;
+    if(s.source === 'none'){
+      html += `<div class="warn-box" style="margin-bottom:14px;">ยังไม่ได้กรอกยอดผู้ป่วยของ${monthTxt} · ตัวชี้วัดที่ใช้ยอดผู้ป่วยเป็นตัวหารจะแสดง "รอยอดผู้ป่วย" จนกว่า Admin จะกรอกยอดรายเดือน (จำนวน Event ยังดูได้ตามปกติ)</div>`;
+    } else if(s.source === 'daily'){
+      html += `<div class="qi-note">เดือนนี้ใช้ผลรวมยอดรายวันแบบเดิมเป็นตัวหาร (ยังไม่มียอดรายเดือน)</div>`;
     }
     html += `<div class="stat-grid">
-      <div class="stat"><div class="n">${fmtNum(s.cases,0)}</div><div class="l">ผู้ป่วย<br>${monthTxt}</div></div>
+      <div class="stat"><div class="n">${s.source === 'none' ? '—' : fmtNum(s.cases,0)}</div><div class="l">ผู้ป่วย<br>${monthTxt}</div></div>
       <div class="stat"><div class="n">${fmtNum(s.events,0)}</div><div class="l">Event<br>ทั้งหมด</div></div>
-      <div class="stat"><div class="n">${s.daysVerified}/${s.daysElapsed}</div><div class="l">วันที่ตรวจสอบ<br>Event ครบแล้ว</div></div>
+      <div class="stat"><div class="n" style="${s.verified ? 'color:var(--green)' : ''}">${s.verified ? '✓' : '—'}</div><div class="l">ตรวจสอบ Event<br>${s.verified ? 'ครบแล้ว' : 'ยังไม่ยืนยัน'}</div></div>
     </div>`;
     // ตัวชี้วัดสะสมเดือน
     html += `<div class="card"><div class="chart-title">ตัวชี้วัดสะสม ${monthTxt}</div>`;
@@ -1374,21 +1382,12 @@ const qiModule = (function(){
         <div class="kpi-right"><div class="kpi-val">${val}</div>${ab}<span class="st st-${k.status}">${k.note && k.status !== 'pass' && k.status !== 'fail' ? k.note : STATUS_TXT[k.status]}</span></div></div>`;
     });
     html += `<div class="hint" style="margin-top:6px;">สูตร (A × 100) / B · 6.6, 6.7, 6.9 ตัวหาร = จำนวนเหตุการณ์ทั้งหมดระดับ A–I · 6.5, 6.10 ตัวหาร = ผู้ป่วยทั้งหมด (นิยามเชิงปฏิบัติการของหน่วยงาน)</div></div>`;
-    // รายวัน
-    const maxC = Math.max(1, ...d.daily.map(x => x.cases || 0));
+    // Event รายวัน (ตัวหารเป็นรายเดือน จึงแสดงเฉพาะจำนวน Event)
     const maxE = Math.max(1, ...d.daily.map(x => x.events || 0));
-    const elapsed = s.daysElapsed;
-    html += `<div class="card"><div class="chart-title">จำนวนผู้ป่วยรายวัน</div><div class="bars">${d.daily.map((x,i) => {
-        const future = i+1 > elapsed;
-        if(future) return '<div class="b" style="height:0"></div>';
-        if(x.cases === null) return `<div class="b miss" title="${i+1}: ยังไม่กรอกยอด"></div>`;
-        return `<div class="b c" style="height:${x.cases/maxC*100}%" title="${i+1}: ${x.cases} ราย"></div>`;
-      }).join('')}</div><div class="bar-labels"><span>1</span><span>${Math.ceil(d.daily.length/2)}</span><span>${d.daily.length}</span></div>
-      <div class="chart-title" style="margin-top:16px;">จำนวน Event รายวัน</div><div class="bars" style="height:60px;">${d.daily.map((x,i) =>
+    html += `<div class="card"><div class="chart-title">จำนวน Event รายวัน</div><div class="bars" style="height:70px;">${d.daily.map((x,i) =>
         `<div class="b e" style="height:${(x.events||0)/maxE*100}%" title="${i+1}: ${x.events} Event"></div>`).join('')}</div>
       <div class="bar-labels"><span>1</span><span>${Math.ceil(d.daily.length/2)}</span><span>${d.daily.length}</span></div>
-      <div class="legend"><span><i style="background:#f3b48f"></i>ผู้ป่วย</span><span><i style="background:var(--qi)"></i>Event</span><span><i style="background:#e3e1d9"></i>ยังไม่กรอกยอด</span></div>
-      <div class="hint" style="margin-top:8px;">ตัวเลขรายวันแสดงเป็นจำนวน ไม่คิดเป็นอัตรา เพราะตัวหารรายวันเล็ก ทำให้อัตราแกว่งมาก</div></div>`;
+      <div class="hint" style="margin-top:8px;">นับตามวันที่เริ่มให้ยาระงับความรู้สึก</div></div>`;
     // แนวโน้ม 12 เดือน
     const kpiOpts = d.kpis.map(k => `<option value="${k.code}">${k.code} ${k.name}</option>`).join('');
     html += `<div class="card"><div class="chart-title">แนวโน้ม 12 เดือน</div>
@@ -1412,15 +1411,20 @@ const qiModule = (function(){
       <div class="hint" style="margin-top:8px;">${k.type === 'count' ? 'จำนวนครั้งต่อเดือน' : 'ผลลัพธ์ ' + unit + ' ต่อเดือน'} · เป้าหมาย ${k.target} · "—" = ไม่มีข้อมูล/ไม่มีเหตุการณ์</div>`;
   }
 
-  /* ---------- Admin ---------- */
-  const adminDateEl = document.getElementById('qiAdminDate');
+  /* ---------- Admin: ยอดผู้ป่วยรายเดือน ---------- */
+  const adminMonthEl = document.getElementById('qiAdminMonth');
   const totalEl = document.getElementById('qiTotal');
   const ettEl = document.getElementById('qiEtt');
   const verifiedEl = document.getElementById('qiVerified');
   const adminNameEl = document.getElementById('qiAdminName');
   adminNameEl.value = storeGet(QI_ADMIN_NAME_KEY) || '';
-  setDate(adminDateEl, localTodayStr());
-  adminDateEl.addEventListener('click', () => openCalendarFor(adminDateEl, prefillAdmin, { allowNav:true, maxIso: localTodayStr() }));
+  const thisMonth = localTodayStr().slice(0,7);
+  // ค่าเริ่มต้น = เดือนที่แล้ว (รายงาน HosXP ทั้งเดือนออกหลังสิ้นเดือน)
+  const prevMonth = (() => { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - 1); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`; })();
+  adminMonthEl.value = prevMonth;
+  adminMonthEl.max = thisMonth;
+  adminMonthEl.addEventListener('change', prefillAdmin);
+  const monthLabel = ym => { const [y, m] = ym.split('-').map(Number); return `${TH_MON[m-1]} ${y+543}`; };
 
   document.getElementById('qiUnlock').addEventListener('click', async () => {
     const pin = document.getElementById('qiPin').value.trim();
@@ -1435,61 +1439,72 @@ const qiModule = (function(){
       adminPin = pin;
       document.getElementById('qiLockCard').style.display = 'none';
       document.getElementById('qiAdminBody').style.display = '';
-      loadAdminMonth();
+      loadAdminMonths();
     }catch(err){ showToast('ตรวจสอบ PIN ไม่สำเร็จ ลองใหม่อีกครั้ง'); }
   });
 
-  let adminMonthData = null;
-  async function loadAdminMonth(){
-    const box = document.getElementById('qiAdminDays');
-    const month = (adminDateEl.dataset.iso || localTodayStr()).slice(0,7);
-    const [yy, mm] = month.split('-').map(Number);
-    document.getElementById('qiAdminMonthTitle').textContent = `สถานะการกรอกยอด ${TH_MON[mm-1]} ${yy+543} (แตะวันที่เพื่อแก้ไข)`;
+  let adminMonths = []; // 12 เดือนล่าสุด: {month, cases, ett, verified, source, admin, pending}
+  async function loadAdminMonths(){
+    const box = document.getElementById('qiAdminMonths');
     try{
-      adminMonthData = await fetchDash(month);
-      // รวมรายการที่ยังรอซิงก์จากเครื่องนี้ให้เห็นทันที
-      const pend = loadQueue().filter(e => e.app === 'qi' && e.type === 'qi_daily' && !e.synced && e.date.startsWith(month));
-      pend.forEach(p => { const row = adminMonthData.daily.find(x => x.date === p.date); if(row){ row.cases = p.totalCases; row.ett = p.ettCases; row.verified = p.verified; row.pending = true; } });
-      const first = new Date(yy, mm-1, 1).getDay();
-      const today = localTodayStr();
-      box.innerHTML = `<div class="cal-weekdays"><span>อา</span><span>จ</span><span>อ</span><span>พ</span><span>พฤ</span><span>ศ</span><span>ส</span></div>
-        <div class="day-list">${'<div></div>'.repeat(first)}${adminMonthData.daily.map(x => {
-          const cls = x.date > today ? 'future' : x.cases === null ? 'miss' : x.verified ? 'ok' : 'part';
-          return `<div class="day-cell ${cls}" data-day="${x.date}"><b>${Number(x.date.slice(8))}</b>${x.cases === null ? '–' : x.cases}${x.pending ? '*' : ''}</div>`;
-        }).join('')}</div>
-        <div class="legend"><span><i style="background:var(--green-l)"></i>กรอกแล้ว + ตรวจสอบแล้ว</span><span><i style="background:var(--amber-l)"></i>กรอกยอดแล้ว ยังไม่ตรวจสอบ</span><span><i style="background:var(--red-l)"></i>ยังไม่กรอก</span><span>* รอซิงก์</span></div>`;
-      prefillAdmin(true);
+      const data = await fetchDash(thisMonth);
+      adminMonths = data.trend.map(t => ({ month: t.month, cases: t.cases, ett: t.ett, verified: t.verified, source: t.source, admin: t.admin, events: t.events }));
+      // ไม่แสดงเดือนเก่าก่อนเริ่มใช้ระบบ (ไม่มีทั้งยอดและ Event) · เดือนที่แล้วและเดือนนี้แสดงเสมอ
+      while(adminMonths.length > 2 && adminMonths[0].source === 'none' && !adminMonths[0].events) adminMonths.shift();
+      // รายการที่ยังรอซิงก์จากเครื่องนี้ ให้เห็นทันที
+      loadQueue().filter(e => e.app === 'qi' && e.type === 'qi_month' && !e.synced).forEach(p => {
+        const row = adminMonths.find(x => x.month === p.month);
+        if(row){ Object.assign(row, { cases: p.totalCases, ett: p.ettCases, verified: p.verified, source:'monthly', admin: p.admin, pending:true }); }
+      });
+      const rows = adminMonths.slice().reverse().map(x => {
+        const st = x.source === 'monthly' ? (x.verified ? ['ok','กรอกแล้ว · ตรวจสอบแล้ว'] : ['part','กรอกแล้ว · ยังไม่ตรวจสอบ'])
+                 : x.source === 'daily' ? ['part','ใช้ยอดรายวันเดิม'] : ['miss','ยังไม่กรอก'];
+        const nums = x.source === 'none' ? '—' : `${fmtNum(x.cases,0)} ราย · ETT ${fmtNum(x.ett,0)}`;
+        return `<div class="month-row ${st[0]}" data-month="${x.month}">
+          <div><b>${monthLabel(x.month)}</b>${x.month === thisMonth ? ' <span style="color:var(--text-3);font-size:11px;">(เดือนปัจจุบัน)</span>' : ''}<div class="mr-sub">${st[1]}${x.pending ? ' · รอซิงก์' : ''}</div></div>
+          <div class="mr-num">${nums}</div></div>`;
+      }).join('');
+      box.innerHTML = rows;
+      prefillAdmin();
     }catch(err){ box.innerHTML = '<div class="empty" style="padding:16px;">โหลดสถานะไม่สำเร็จ (กรอกยอดได้ตามปกติ)</div>'; }
   }
-  function prefillAdmin(skipReload){
-    const iso = adminDateEl.dataset.iso;
-    if(adminMonthData && adminMonthData.month !== iso.slice(0,7) && skipReload !== true){ loadAdminMonth(); return; }
-    const row = adminMonthData && adminMonthData.daily.find(x => x.date === iso);
-    totalEl.value = row && row.cases !== null ? row.cases : '';
-    ettEl.value = row && row.ett !== null ? row.ett : '';
-    verifiedEl.checked = !!(row && row.verified);
+  function prefillAdmin(){
+    const ym = adminMonthEl.value;
+    const row = adminMonths.find(x => x.month === ym);
+    const note = document.getElementById('qiAdminMonthNote');
+    if(row && row.source === 'monthly'){
+      totalEl.value = row.cases; ettEl.value = row.ett; verifiedEl.checked = !!row.verified;
+      note.innerHTML = `<div class="ok-box" style="margin:-4px 0 12px;">มียอดของ${monthLabel(ym)}แล้ว${row.admin ? ' (บันทึกโดย ' + escHtml(row.admin) + ')' : ''} · บันทึกใหม่จะแก้ไขทับ</div>`;
+    } else {
+      totalEl.value = ''; ettEl.value = ''; verifiedEl.checked = false;
+      note.innerHTML = row && row.source === 'daily'
+        ? `<div class="warn-box" style="margin:-4px 0 12px;">เดือนนี้มียอดรายวันเดิมรวม ${fmtNum(row.cases,0)} ราย · กรอกยอดรายเดือนแล้วระบบจะใช้ยอดรายเดือนแทน</div>`
+        : (ym === thisMonth ? '<div class="hint" style="margin:-6px 0 12px;">เดือนปัจจุบันยังไม่จบ ปกติควรกรอกหลังสิ้นเดือน</div>' : '');
+    }
   }
-  document.getElementById('qiAdminDays').addEventListener('click', e => {
-    const c = e.target.closest('[data-day]'); if(!c) return;
-    setDate(adminDateEl, c.dataset.day); prefillAdmin(true);
-    adminDateEl.scrollIntoView({behavior:'smooth', block:'center'});
+  document.getElementById('qiAdminMonths').addEventListener('click', e => {
+    const c = e.target.closest('[data-month]'); if(!c) return;
+    adminMonthEl.value = c.dataset.month; prefillAdmin();
+    adminMonthEl.scrollIntoView({behavior:'smooth', block:'center'});
   });
   document.getElementById('qiAdminSave').addEventListener('click', () => {
-    const date = adminDateEl.dataset.iso;
+    const month = adminMonthEl.value;
     const total = totalEl.value === '' ? NaN : Number(totalEl.value);
     const ett = ettEl.value === '' ? NaN : Number(ettEl.value);
     const name = adminNameEl.value.trim();
-    if(!date || !Number.isInteger(total) || total < 0 || !Number.isInteger(ett) || ett < 0){ showToast('กรุณากรอกยอดผู้ป่วยและยอดใส่ ETT เป็นจำนวนเต็ม'); return; }
+    if(!/^\d{4}-\d{2}$/.test(month)){ showToast('กรุณาเลือกเดือน'); return; }
+    if(month > thisMonth){ showToast('ยังกรอกยอดของเดือนในอนาคตไม่ได้'); return; }
+    if(!Number.isInteger(total) || total < 0 || !Number.isInteger(ett) || ett < 0){ showToast('กรุณากรอกยอดผู้ป่วยและยอดใส่ ETT เป็นจำนวนเต็ม'); return; }
     if(ett > total){ showToast('ยอดใส่ ETT มากกว่ายอดผู้ป่วยทั้งหมดไม่ได้'); return; }
     if(!name){ showToast('กรุณากรอกชื่อผู้บันทึก'); return; }
     storeSet(QI_ADMIN_NAME_KEY, name);
     const q = loadQueue();
-    q.push({ entryId: uid(), app:'qi', type:'qi_daily', date, totalCases: total, ettCases: ett, verified: verifiedEl.checked,
+    q.push({ entryId: uid(), app:'qi', type:'qi_month', month, date: month + '-01', totalCases: total, ettCases: ett, verified: verifiedEl.checked,
       admin: name, pin: adminPin, timestamp: new Date().toISOString(), synced:false });
     saveQueue(q);
-    showToast(`บันทึกยอดวันที่ ${formatDMY(date)} แล้ว`);
+    showToast(`บันทึกยอด${monthLabel(month)}แล้ว`);
     attemptSync();
-    setTimeout(loadAdminMonth, 2500);
+    setTimeout(loadAdminMonths, 2500);
   });
 
   /* ---------- แท็บ ---------- */
@@ -1578,7 +1593,7 @@ async function attemptSync(){
           // ข้อมูลตัวชี้วัดคุณภาพ ส่งไปคนละ Web App กับ P4P (QI_Code.gs)
           const qiUrl = getQiUrl();
           if(!qiUrl) continue;
-          const action = entry.type === 'qi_daily' ? 'qi_daily' : 'qi_event';
+          const action = entry.type === 'qi_month' ? 'qi_month' : entry.type === 'qi_daily' ? 'qi_daily' : 'qi_event';
           await postToServer({ action, ...entry }, qiUrl);
           syncedIds.push(entry.entryId);
           continue;
