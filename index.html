@@ -443,6 +443,10 @@
       <div class="card" id="qiLockCard">
         <label class="field-label">PIN ผู้ดูแล (Admin)</label>
         <input type="password" class="qi-input" id="qiPin" inputmode="numeric" autocomplete="off" placeholder="กรอก PIN">
+        <label style="display:flex;align-items:center;gap:10px;font-size:13px;cursor:pointer;margin-bottom:12px;">
+          <input type="checkbox" id="qiRemember" checked style="width:20px;height:20px;flex-shrink:0;margin:0;">
+          <span>จดจำเครื่องนี้ ครั้งต่อไปไม่ต้องใส่ PIN</span>
+        </label>
         <button class="qi-btn" id="qiUnlock">เข้าสู่หน้า Admin</button>
         <div class="hint" style="margin-top:8px;">สำหรับผู้รับผิดชอบกรอกยอดผู้ป่วยรายเดือนจากรายงาน HosXP</div>
       </div>
@@ -468,6 +472,8 @@
           <div class="chart-title">สถานะการกรอกยอดรายเดือน (แตะเดือนเพื่อแก้ไข)</div>
           <div id="qiAdminMonths"><div class="empty" style="padding:16px;">กำลังโหลด...</div></div>
         </div>
+        <button class="qi-btn ghost" id="qiForget" style="margin-bottom:8px;">ออกจากโหมด Admin บนเครื่องนี้</button>
+        <div class="hint" style="text-align:center;">ใช้เมื่อเป็นเครื่องส่วนกลาง หรือส่งต่องาน Admin ให้คนอื่น</div>
       </div>
     </div>
   </section>
@@ -1042,6 +1048,7 @@ const nurseModule = (function(){
 const QI_URL_KEY = 'qi_anes_webapp_url';
 const QI_REPORTER_KEY = 'qi_anes_reporter';
 const QI_ADMIN_NAME_KEY = 'qi_anes_admin_name';
+const QI_ADMIN_PIN_KEY = 'qi_anes_admin_pin'; // PIN ที่จำไว้ในเครื่อง admin (ไม่ต้องใส่ทุกครั้ง)
 // หลัง Deploy QI_Code.gs แล้ว ให้วาง URL /exec ที่นี่ จะได้ไม่ต้องตั้งค่าทีละเครื่อง
 const DEFAULT_QI_URL = "https://script.google.com/macros/s/AKfycbxxny27_39h7qO9VuuRaasZ8HxfodDdykdax9yteWS2gY-Xtd98W0mnTA0EUq1ssM5D/exec";
 function getQiUrl(){ return storeGet(QI_URL_KEY) || DEFAULT_QI_URL; }
@@ -1426,22 +1433,43 @@ const qiModule = (function(){
   adminMonthEl.addEventListener('change', prefillAdmin);
   const monthLabel = ym => { const [y, m] = ym.split('-').map(Number); return `${TH_MON[m-1]} ${y+543}`; };
 
+  function unlockAdmin(pin){
+    adminPin = pin;
+    document.getElementById('qiLockCard').style.display = 'none';
+    document.getElementById('qiAdminBody').style.display = '';
+    loadAdminMonths();
+  }
+  function lockAdmin(){
+    adminPin = null;
+    storeSet(QI_ADMIN_PIN_KEY, '');
+    document.getElementById('qiPin').value = '';
+    document.getElementById('qiLockCard').style.display = '';
+    document.getElementById('qiAdminBody').style.display = 'none';
+  }
+  async function verifyPin(pin){
+    const res = await fetch(`${getQiUrl()}?action=qi_verify_pin&pin=${encodeURIComponent(pin)}`);
+    return (await res.json()).ok === true;
+  }
+  // เปิดแท็บ Admin: ถ้าเครื่องนี้จำ PIN ไว้ เข้าได้ทันที แล้วตรวจกับเซิร์ฟเวอร์เบื้องหลัง (กรณีมีการเปลี่ยน PIN)
+  async function autoUnlock(){
+    const saved = storeGet(QI_ADMIN_PIN_KEY);
+    if(!saved || adminPin) return;
+    unlockAdmin(saved);
+    if(!getQiUrl() || !navigator.onLine) return;
+    try{ if(!(await verifyPin(saved))){ lockAdmin(); showToast('PIN ถูกเปลี่ยนแล้ว กรุณาใส่ PIN ใหม่'); } }catch(err){}
+  }
   document.getElementById('qiUnlock').addEventListener('click', async () => {
     const pin = document.getElementById('qiPin').value.trim();
     if(!pin) return;
-    const url = getQiUrl();
-    if(!url){ showToast('ยังไม่ได้ตั้งค่า URL ตัวชี้วัด (แตะ ⚙)'); return; }
+    if(!getQiUrl()){ showToast('ยังไม่ได้ตั้งค่า URL ตัวชี้วัด (แตะ ⚙)'); return; }
     if(!navigator.onLine){ showToast('ต้องต่ออินเทอร์เน็ตเพื่อตรวจสอบ PIN'); return; }
     try{
-      const res = await fetch(`${url}?action=qi_verify_pin&pin=${encodeURIComponent(pin)}`);
-      const data = await res.json();
-      if(!data.ok){ showToast('PIN ไม่ถูกต้อง'); return; }
-      adminPin = pin;
-      document.getElementById('qiLockCard').style.display = 'none';
-      document.getElementById('qiAdminBody').style.display = '';
-      loadAdminMonths();
+      if(!(await verifyPin(pin))){ showToast('PIN ไม่ถูกต้อง'); return; }
+      storeSet(QI_ADMIN_PIN_KEY, document.getElementById('qiRemember').checked ? pin : '');
+      unlockAdmin(pin);
     }catch(err){ showToast('ตรวจสอบ PIN ไม่สำเร็จ ลองใหม่อีกครั้ง'); }
   });
+  document.getElementById('qiForget').addEventListener('click', () => { lockAdmin(); showToast('ออกจากโหมด Admin แล้ว'); });
 
   let adminMonths = []; // 12 เดือนล่าสุด: {month, cases, ett, verified, source, admin, pending}
   async function loadAdminMonths(){
@@ -1513,6 +1541,7 @@ const qiModule = (function(){
     sec.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.qtab === name));
     sec.querySelectorAll('.qi-pane').forEach(p => p.style.display = p.dataset.qpane === name ? 'block' : 'none');
     if(name === 'history') renderHistory();
+    if(name === 'admin') autoUnlock();
     if(name === 'dash') loadDash();
   }
   sec.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () => show(t.dataset.qtab)));
